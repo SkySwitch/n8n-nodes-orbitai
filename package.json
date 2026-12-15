@@ -1,0 +1,45 @@
+{
+  "name": "n8n-nodes-orbitai",
+  "version": "0.1.0",
+  "description": "n8n nodes for Orbit AI voice agents: run workflows before, during and after a call, and send the results back to the agent.",
+  "keywords": [
+    "n8n-community-node-package",
+    "orbit ai",
+    "voice agent"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "BCM One",
+    "email": "orbitai@bcmone.com"
+  },
+  "homepage": "https://github.com/SkySwitch/n8n-nodes-orbitai#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SkySwitch/n8n-nodes-orbitai.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc && cp nodes/OrbitAiTrigger/orbitai*.svg dist/nodes/OrbitAiTrigger/ && cp nodes/RespondToOrbitAi/orbitai*.svg dist/nodes/RespondToOrbitAi/ && cp credentials/orbitai*.svg dist/credentials/"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/OrbitAiApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/OrbitAiTrigger/OrbitAiTrigger.node.js",
+      "dist/nodes/RespondToOrbitAi/RespondToOrbitAi.node.js"
+    ]
+  },
+  "devDependencies": {
+    "n8n-workflow": "2.16.0",
+    "typescript": "5.9.3",
+    "@types/node": "22.18.0"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}
