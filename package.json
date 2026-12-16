@@ -21,7 +21,10 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc && cp nodes/OrbitAiTrigger/orbitai*.svg dist/nodes/OrbitAiTrigger/ && cp nodes/RespondToOrbitAi/orbitai*.svg dist/nodes/RespondToOrbitAi/ && cp credentials/orbitai*.svg dist/credentials/"
+    "build": "rm -rf dist && tsc && cp nodes/OrbitAiTrigger/orbitai*.svg dist/nodes/OrbitAiTrigger/ && cp nodes/RespondToOrbitAi/orbitai*.svg dist/nodes/RespondToOrbitAi/ && cp credentials/orbitai*.svg dist/credentials/",
+    "lint": "n8n-node lint",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
   },
   "n8n": {
     "n8nNodesApiVersion": 1,
@@ -35,9 +38,11 @@
     ]
   },
   "devDependencies": {
+    "@n8n/node-cli": "1.6.4",
+    "@types/node": "22.18.0",
+    "eslint": "9.32.0",
     "n8n-workflow": "2.16.0",
-    "typescript": "5.9.3",
-    "@types/node": "22.18.0"
+    "typescript": "5.9.3"
   },
   "peerDependencies": {
     "n8n-workflow": "*"
