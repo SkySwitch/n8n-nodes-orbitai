@@ -18,7 +18,7 @@ export class OrbitAiApi implements ICredentialType {
 
 	icon = { light: 'file:orbitai.light.svg', dark: 'file:orbitai.dark.svg' } as const;
 
-	documentationUrl = 'https://www.bcmone.com';
+	documentationUrl = 'https://github.com/SkySwitch/n8n-nodes-orbitai#credentials';
 
 	properties: INodeProperties[] = [
 		{

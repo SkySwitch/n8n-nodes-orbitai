@@ -142,7 +142,7 @@ export class OrbitAiTrigger implements INodeType {
 				type: 'string',
 				default: '',
 				required: true,
-				placeholder: 'book_appointment',
+				placeholder: 'e.g. book_appointment',
 				description: 'The name of the tool as it is set up on the agent in Orbit AI',
 				displayOptions: { show: { event: ['tool.invoked'] } },
 			},
@@ -159,7 +159,7 @@ export class OrbitAiTrigger implements INodeType {
 						name: 'dispositions',
 						type: 'string',
 						default: '',
-						placeholder: 'booked, follow_up',
+						placeholder: 'e.g. booked, follow_up',
 						description:
 							'Comma-separated. Leave empty to run after every call. The default values are escalation, booked, follow_up, wrong_number and no_action.',
 					},
