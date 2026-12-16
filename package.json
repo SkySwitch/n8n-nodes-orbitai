@@ -20,6 +20,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "rm -rf dist && tsc && cp nodes/OrbitAiTrigger/orbitai*.svg dist/nodes/OrbitAiTrigger/ && cp nodes/RespondToOrbitAi/orbitai*.svg dist/nodes/RespondToOrbitAi/ && cp credentials/orbitai*.svg dist/credentials/",
     "lint": "n8n-node lint",
