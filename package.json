@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-orbitai",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "n8n nodes for Orbit AI voice agents: run workflows before, during and after a call, and send the results back to the agent.",
   "keywords": [
     "n8n-community-node-package",

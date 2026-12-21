@@ -24,8 +24,8 @@ interface Registration {
 
 type OrbitEvent = 'call.incoming' | 'tool.invoked' | 'call.ended';
 
-/** Orbit's name for each event's contract on its integration webhooks. */
-const CONTRACT_TYPES: Record<OrbitEvent, string> = {
+/** Orbit's name for each event on its n8n Workflows. */
+const ORBIT_EVENTS: Record<OrbitEvent, string> = {
 	'call.incoming': 'PRE_CALL',
 	'tool.invoked': 'IN_CALL',
 	'call.ended': 'POST_CALL',
@@ -34,6 +34,9 @@ const CONTRACT_TYPES: Record<OrbitEvent, string> = {
 function webhooksPath(tenantId: string, id = ''): string {
 	return `/tenants/${tenantId}/integration-webhooks/${id}`;
 }
+
+/** Orbit refuses a Workflow name longer than this. */
+const MAX_NAME_LENGTH = 80;
 
 async function orbitRequest(
 	ctx: IHookFunctions | ILoadOptionsFunctions,
@@ -53,10 +56,19 @@ async function orbitRequest(
 	})) as IDataObject;
 }
 
+function hasStatus(error: unknown, status: number): boolean {
+	const e = error as { httpCode?: string | number; response?: { status?: number }; cause?: { response?: { status?: number } } };
+	return String(e?.httpCode) === String(status) || e?.response?.status === status || e?.cause?.response?.status === status;
+}
+
 /** True when Orbit answered 404: the registration is already gone. */
 function isNotFound(error: unknown): boolean {
-	const e = error as { httpCode?: string | number; response?: { status?: number }; cause?: { response?: { status?: number } } };
-	return String(e?.httpCode) === '404' || e?.response?.status === 404 || e?.cause?.response?.status === 404;
+	return hasStatus(error, 404);
+}
+
+/** True when Orbit answered 409 to a delete: an active agent still uses the Workflow, so it can only be paused. */
+function isInUse(error: unknown): boolean {
+	return hasStatus(error, 409);
 }
 
 function registrations(ctx: IHookFunctions | IWebhookFunctions): Record<string, Registration> {
@@ -196,14 +208,27 @@ export class OrbitAiTrigger implements INodeType {
 				const url = this.getNodeWebhookUrl('default') as string;
 				const registration = registrations(this)[url];
 				if (!registration) return false;
+				let workflow: IDataObject;
 				try {
-					await orbitRequest(this, 'GET', webhooksPath(registration.tenantId, registration.id));
-					return true;
+					workflow = await orbitRequest(this, 'GET', webhooksPath(registration.tenantId, registration.id));
 				} catch (error) {
 					if (!isNotFound(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
 					delete registrations(this)[url];
 					return false;
 				}
+				if (workflow.status === 'active') return true;
+				if (workflow.status === 'paused') {
+					try {
+						await orbitRequest(this, 'POST', `${webhooksPath(registration.tenantId, registration.id)}/resume`);
+					} catch (error) {
+						throw new NodeApiError(this.getNode(), error as JsonObject);
+					}
+					return true;
+				}
+				throw new NodeOperationError(
+					this.getNode(),
+					'Orbit AI has blocked this workflow. Ask your Orbit AI team to check it in Orbit AI, then publish again.',
+				);
 			},
 			async create(this: IHookFunctions): Promise<boolean> {
 				if (this.getMode() === 'manual') return true;
@@ -225,10 +250,11 @@ export class OrbitAiTrigger implements INodeType {
 					metadata.tool = tool;
 				}
 				const body: IDataObject = {
-					name: this.getWorkflow().name || 'Untitled workflow',
-					contract_type: CONTRACT_TYPES[event],
+					name: (this.getWorkflow().name || 'Untitled workflow').trim().slice(0, MAX_NAME_LENGTH),
+					event: ORBIT_EVENTS[event],
 					url,
-					generate_signing_secret: true,
+					allAgents: false,
+					agents: [{ id: agentId }],
 					metadata,
 				};
 				const response = await orbitRequest(this, 'POST', webhooksPath(tenantId), body);
@@ -246,6 +272,14 @@ export class OrbitAiTrigger implements INodeType {
 				try {
 					await orbitRequest(this, 'DELETE', webhooksPath(registration.tenantId, registration.id));
 				} catch (error) {
+					if (isInUse(error)) {
+						try {
+							await orbitRequest(this, 'POST', `${webhooksPath(registration.tenantId, registration.id)}/pause`);
+						} catch (pauseError) {
+							throw new NodeApiError(this.getNode(), pauseError as JsonObject);
+						}
+						return true;
+					}
 					if (!isNotFound(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
 				}
 				delete registrations(this)[url];
