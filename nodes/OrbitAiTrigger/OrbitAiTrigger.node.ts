@@ -2,8 +2,6 @@ import type {
 	IDataObject,
 	JsonObject,
 	IHookFunctions,
-	ILoadOptionsFunctions,
-	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 	IWebhookFunctions,
@@ -39,7 +37,7 @@ function webhooksPath(tenantId: string, id = ''): string {
 const MAX_NAME_LENGTH = 80;
 
 async function orbitRequest(
-	ctx: IHookFunctions | ILoadOptionsFunctions,
+	ctx: IHookFunctions,
 	method: 'GET' | 'POST' | 'DELETE',
 	path: string,
 	body?: IDataObject,
@@ -77,10 +75,15 @@ function registrations(ctx: IHookFunctions | IWebhookFunctions): Record<string, 
 	return data.registrations as Record<string, Registration>;
 }
 
-/** The agent option value carries its tenant, since Orbit's integration webhooks are tenant-scoped. */
-function parseAgent(value: string): { tenantId: string; agentId: string } {
-	const [tenantId, agentId] = String(value || '').split(':');
-	return { tenantId: tenantId ?? '', agentId: agentId ?? '' };
+/** The tenant of the Orbit key: Orbit narrows the key's agent list to that one tenant. */
+async function keyTenantId(ctx: IHookFunctions): Promise<string> {
+	const response = await orbitRequest(ctx, 'GET', '/tenants/agents/', undefined, { limit: 1 });
+	const [agent] = (response.data as IDataObject[] | undefined) ?? [];
+	const tenantId = agent?.tenantId ? String(agent.tenantId) : '';
+	if (!tenantId) {
+		throw new NodeOperationError(ctx.getNode(), 'Create an agent in Orbit AI first, then publish this workflow again');
+	}
+	return tenantId;
 }
 
 function dispositionFilter(value: unknown): string[] {
@@ -114,14 +117,11 @@ export class OrbitAiTrigger implements INodeType {
 		],
 		properties: [
 			{
-				displayName: 'Agent Name or ID',
-				name: 'agent',
-				type: 'options',
-				typeOptions: { loadOptionsMethod: 'getAgents' },
+				displayName:
+					'After you publish, choose the agents that use this workflow on the n8n page in Orbit AI. It runs for no agent until then.',
+				name: 'agentsNotice',
+				type: 'notice',
 				default: '',
-				required: true,
-				description:
-					'The Orbit AI agent this workflow is for. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 			{
 				displayName: 'Event',
@@ -187,19 +187,6 @@ export class OrbitAiTrigger implements INodeType {
 		],
 	};
 
-	methods = {
-		loadOptions: {
-			async getAgents(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				const response = await orbitRequest(this, 'GET', '/tenants/agents/', undefined, { limit: 500 });
-				const agents = (response.data as IDataObject[] | undefined) ?? [];
-				return agents.map((agent) => ({
-					name: agent.tenantName ? `${String(agent.name)} (${String(agent.tenantName)})` : String(agent.name),
-					value: `${String(agent.tenantId)}:${String(agent.id)}`,
-				}));
-			},
-		},
-	};
-
 	webhookMethods = {
 		default: {
 			async checkExists(this: IHookFunctions): Promise<boolean> {
@@ -217,6 +204,7 @@ export class OrbitAiTrigger implements INodeType {
 					return false;
 				}
 				if (workflow.status === 'active') return true;
+				if (workflow.status === 'paused' && workflow.statusReason === 'no_agents') return true;
 				if (workflow.status === 'paused') {
 					try {
 						await orbitRequest(this, 'POST', `${webhooksPath(registration.tenantId, registration.id)}/resume`);
@@ -233,14 +221,9 @@ export class OrbitAiTrigger implements INodeType {
 			async create(this: IHookFunctions): Promise<boolean> {
 				if (this.getMode() === 'manual') return true;
 				const url = this.getNodeWebhookUrl('default') as string;
-				const { tenantId, agentId } = parseAgent(this.getNodeParameter('agent') as string);
-				if (!tenantId || !agentId) {
-					throw new NodeOperationError(this.getNode(), 'Choose the Orbit AI agent this workflow is for');
-				}
 				const event = this.getNodeParameter('event') as OrbitEvent;
 				const metadata: IDataObject = {
 					source: 'n8n-node',
-					agentId,
 					event,
 					workflowId: String(this.getWorkflow().id ?? ''),
 				};
@@ -254,9 +237,10 @@ export class OrbitAiTrigger implements INodeType {
 					event: ORBIT_EVENTS[event],
 					url,
 					allAgents: false,
-					agents: [{ id: agentId }],
+					agents: [],
 					metadata,
 				};
+				const tenantId = await keyTenantId(this);
 				const response = await orbitRequest(this, 'POST', webhooksPath(tenantId), body);
 				if (!response.id || !response.signingSecret) {
 					throw new NodeOperationError(this.getNode(), 'Orbit AI did not return a registration id and signing secret');
@@ -316,11 +300,9 @@ export class OrbitAiTrigger implements INodeType {
 			return { noWebhookResponse: true };
 		}
 
-		const { agentId } = parseAgent(this.getNodeParameter('agent') as string);
 		const wrongEvent = body.event !== event;
-		const wrongAgent = agentId !== '' && body.agent_id !== agentId;
 		const wrongTool = event === 'tool.invoked' && body.tool !== String(this.getNodeParameter('tool', '')).trim();
-		if (wrongEvent || wrongAgent || wrongTool) {
+		if (wrongEvent || wrongTool) {
 			res.status(400).json({ rejected: 'not_for_this_workflow' });
 			return { noWebhookResponse: true };
 		}
