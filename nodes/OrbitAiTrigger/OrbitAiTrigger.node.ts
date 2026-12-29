@@ -2,8 +2,6 @@ import type {
 	IDataObject,
 	JsonObject,
 	IHookFunctions,
-	ILoadOptionsFunctions,
-	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 	IWebhookFunctions,
@@ -24,8 +22,8 @@ interface Registration {
 
 type OrbitEvent = 'call.incoming' | 'tool.invoked' | 'call.ended';
 
-/** Orbit's name for each event's contract on its integration webhooks. */
-const CONTRACT_TYPES: Record<OrbitEvent, string> = {
+/** Orbit's name for each event on its n8n Workflows. */
+const ORBIT_EVENTS: Record<OrbitEvent, string> = {
 	'call.incoming': 'PRE_CALL',
 	'tool.invoked': 'IN_CALL',
 	'call.ended': 'POST_CALL',
@@ -35,8 +33,11 @@ function webhooksPath(tenantId: string, id = ''): string {
 	return `/tenants/${tenantId}/integration-webhooks/${id}`;
 }
 
+/** Orbit refuses a Workflow name longer than this. */
+const MAX_NAME_LENGTH = 80;
+
 async function orbitRequest(
-	ctx: IHookFunctions | ILoadOptionsFunctions,
+	ctx: IHookFunctions,
 	method: 'GET' | 'POST' | 'DELETE',
 	path: string,
 	body?: IDataObject,
@@ -53,10 +54,19 @@ async function orbitRequest(
 	})) as IDataObject;
 }
 
+function hasStatus(error: unknown, status: number): boolean {
+	const e = error as { httpCode?: string | number; response?: { status?: number }; cause?: { response?: { status?: number } } };
+	return String(e?.httpCode) === String(status) || e?.response?.status === status || e?.cause?.response?.status === status;
+}
+
 /** True when Orbit answered 404: the registration is already gone. */
 function isNotFound(error: unknown): boolean {
-	const e = error as { httpCode?: string | number; response?: { status?: number }; cause?: { response?: { status?: number } } };
-	return String(e?.httpCode) === '404' || e?.response?.status === 404 || e?.cause?.response?.status === 404;
+	return hasStatus(error, 404);
+}
+
+/** True when Orbit answered 409 to a delete: an active agent still uses the Workflow, so it can only be paused. */
+function isInUse(error: unknown): boolean {
+	return hasStatus(error, 409);
 }
 
 function registrations(ctx: IHookFunctions | IWebhookFunctions): Record<string, Registration> {
@@ -65,10 +75,15 @@ function registrations(ctx: IHookFunctions | IWebhookFunctions): Record<string, 
 	return data.registrations as Record<string, Registration>;
 }
 
-/** The agent option value carries its tenant, since Orbit's integration webhooks are tenant-scoped. */
-function parseAgent(value: string): { tenantId: string; agentId: string } {
-	const [tenantId, agentId] = String(value || '').split(':');
-	return { tenantId: tenantId ?? '', agentId: agentId ?? '' };
+/** The tenant of the Orbit key: Orbit narrows the key's agent list to that one tenant. */
+async function keyTenantId(ctx: IHookFunctions): Promise<string> {
+	const response = await orbitRequest(ctx, 'GET', '/tenants/agents/', undefined, { limit: 1 });
+	const [agent] = (response.data as IDataObject[] | undefined) ?? [];
+	const tenantId = agent?.tenantId ? String(agent.tenantId) : '';
+	if (!tenantId) {
+		throw new NodeOperationError(ctx.getNode(), 'Create an agent in Orbit AI first, then publish this workflow again');
+	}
+	return tenantId;
 }
 
 function dispositionFilter(value: unknown): string[] {
@@ -102,14 +117,11 @@ export class OrbitAiTrigger implements INodeType {
 		],
 		properties: [
 			{
-				displayName: 'Agent Name or ID',
-				name: 'agent',
-				type: 'options',
-				typeOptions: { loadOptionsMethod: 'getAgents' },
+				displayName:
+					'After you publish, choose the agents that use this workflow on the n8n page in Orbit AI. It runs for no agent until then.',
+				name: 'agentsNotice',
+				type: 'notice',
 				default: '',
-				required: true,
-				description:
-					'The Orbit AI agent this workflow is for. Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
 			},
 			{
 				displayName: 'Event',
@@ -126,7 +138,7 @@ export class OrbitAiTrigger implements INodeType {
 						name: 'Mid-Call: When a Tool Is Used During the Call',
 						value: 'tool.invoked',
 						description:
-							'Runs when the agent uses the named tool. End the workflow with "Respond to Orbit AI" to send back the result.',
+							'Runs when the agent\'s flow reaches a mid-call step that uses this workflow. End the workflow with "Respond to Orbit AI" to send back the result.',
 					},
 					{
 						name: 'Post-Call: When a Call Ends',
@@ -135,16 +147,6 @@ export class OrbitAiTrigger implements INodeType {
 					},
 				],
 				default: 'call.ended',
-			},
-			{
-				displayName: 'Tool Name',
-				name: 'tool',
-				type: 'string',
-				default: '',
-				required: true,
-				placeholder: 'e.g. book_appointment',
-				description: 'The name of the tool as it is set up on the agent in Orbit AI',
-				displayOptions: { show: { event: ['tool.invoked'] } },
 			},
 			{
 				displayName: 'Additional Options',
@@ -175,19 +177,6 @@ export class OrbitAiTrigger implements INodeType {
 		],
 	};
 
-	methods = {
-		loadOptions: {
-			async getAgents(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				const response = await orbitRequest(this, 'GET', '/tenants/agents/', undefined, { limit: 500 });
-				const agents = (response.data as IDataObject[] | undefined) ?? [];
-				return agents.map((agent) => ({
-					name: agent.tenantName ? `${String(agent.name)} (${String(agent.tenantName)})` : String(agent.name),
-					value: `${String(agent.tenantId)}:${String(agent.id)}`,
-				}));
-			},
-		},
-	};
-
 	webhookMethods = {
 		default: {
 			async checkExists(this: IHookFunctions): Promise<boolean> {
@@ -196,41 +185,47 @@ export class OrbitAiTrigger implements INodeType {
 				const url = this.getNodeWebhookUrl('default') as string;
 				const registration = registrations(this)[url];
 				if (!registration) return false;
+				let workflow: IDataObject;
 				try {
-					await orbitRequest(this, 'GET', webhooksPath(registration.tenantId, registration.id));
-					return true;
+					workflow = await orbitRequest(this, 'GET', webhooksPath(registration.tenantId, registration.id));
 				} catch (error) {
 					if (!isNotFound(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
 					delete registrations(this)[url];
 					return false;
 				}
+				if (workflow.status === 'active') return true;
+				if (workflow.status === 'paused' && workflow.statusReason === 'no_agents') return true;
+				if (workflow.status === 'paused') {
+					try {
+						await orbitRequest(this, 'POST', `${webhooksPath(registration.tenantId, registration.id)}/resume`);
+					} catch (error) {
+						throw new NodeApiError(this.getNode(), error as JsonObject);
+					}
+					return true;
+				}
+				throw new NodeOperationError(
+					this.getNode(),
+					'Orbit AI has blocked this workflow. Ask your Orbit AI team to check it in Orbit AI, then publish again.',
+				);
 			},
 			async create(this: IHookFunctions): Promise<boolean> {
 				if (this.getMode() === 'manual') return true;
 				const url = this.getNodeWebhookUrl('default') as string;
-				const { tenantId, agentId } = parseAgent(this.getNodeParameter('agent') as string);
-				if (!tenantId || !agentId) {
-					throw new NodeOperationError(this.getNode(), 'Choose the Orbit AI agent this workflow is for');
-				}
 				const event = this.getNodeParameter('event') as OrbitEvent;
 				const metadata: IDataObject = {
 					source: 'n8n-node',
-					agentId,
 					event,
 					workflowId: String(this.getWorkflow().id ?? ''),
 				};
-				if (event === 'tool.invoked') {
-					const tool = String(this.getNodeParameter('tool', '')).trim();
-					if (!tool) throw new NodeOperationError(this.getNode(), 'Enter the name of the tool this workflow runs for');
-					metadata.tool = tool;
-				}
 				const body: IDataObject = {
-					name: this.getWorkflow().name || 'Untitled workflow',
-					contract_type: CONTRACT_TYPES[event],
+					name: (this.getWorkflow().name || 'Untitled workflow').trim().slice(0, MAX_NAME_LENGTH),
+					event: ORBIT_EVENTS[event],
 					url,
-					generate_signing_secret: true,
+					allAgents: false,
+					agents: [],
 					metadata,
 				};
+				const tenantId = await keyTenantId(this);
 				const response = await orbitRequest(this, 'POST', webhooksPath(tenantId), body);
 				if (!response.id || !response.signingSecret) {
 					throw new NodeOperationError(this.getNode(), 'Orbit AI did not return a registration id and signing secret');
@@ -246,6 +241,14 @@ export class OrbitAiTrigger implements INodeType {
 				try {
 					await orbitRequest(this, 'DELETE', webhooksPath(registration.tenantId, registration.id));
 				} catch (error) {
+					if (isInUse(error)) {
+						try {
+							await orbitRequest(this, 'POST', `${webhooksPath(registration.tenantId, registration.id)}/pause`);
+						} catch (pauseError) {
+							throw new NodeApiError(this.getNode(), pauseError as JsonObject);
+						}
+						return true;
+					}
 					if (!isNotFound(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
 				}
 				delete registrations(this)[url];
@@ -282,11 +285,7 @@ export class OrbitAiTrigger implements INodeType {
 			return { noWebhookResponse: true };
 		}
 
-		const { agentId } = parseAgent(this.getNodeParameter('agent') as string);
-		const wrongEvent = body.event !== event;
-		const wrongAgent = agentId !== '' && body.agent_id !== agentId;
-		const wrongTool = event === 'tool.invoked' && body.tool !== String(this.getNodeParameter('tool', '')).trim();
-		if (wrongEvent || wrongAgent || wrongTool) {
+		if (body.event !== event) {
 			res.status(400).json({ rejected: 'not_for_this_workflow' });
 			return { noWebhookResponse: true };
 		}

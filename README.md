@@ -27,10 +27,10 @@ In short: in n8n go to **Settings → Community Nodes → Install**, and enter `
 | Event | Fires when | Includes |
 |---|---|---|
 | Pre-Call: When a Call Arrives | A call comes in, before the agent answers | Caller's number, dialled number, agent's time zone |
-| Mid-Call: When a Tool Is Used During the Call | The agent uses the tool set in **Tool Name** | Tool name and its arguments |
+| Mid-Call: When a Tool Is Used During the Call | The agent's flow reaches a mid-call step that uses this workflow | Tool name and its arguments |
 | Post-Call: When a Call Ends | A call ends | Call details, summary and disposition |
 
-Every event is filtered by **Agent**. Post-Call can also be filtered by **Only These Dispositions**, under **Additional Options**, for example `booked, follow_up`. Leave it empty to run after every call.
+The trigger has no agent setting: which agents use the workflow is chosen in Orbit AI (see Tips and gotchas). Post-Call can be filtered by **Only These Dispositions**, under **Additional Options**, for example `booked, follow_up`. Leave it empty to run after every call.
 
 ### Respond to Orbit AI node
 
@@ -67,7 +67,7 @@ The nodes authenticate with an **Orbit key**.
 ### Tips and gotchas
 
 - **Publish the workflow first.** The trigger registers with Orbit AI when you publish the workflow and unregisters when you unpublish it. Only published workflows can be chosen in Orbit AI.
-- **Choose the workflow in Orbit AI.** For Pre-Call and Post-Call, open the agent's flow, go to the agent settings → **Pre/Post-call options**, and choose the workflow. For Mid-Call, add a **Mid-call n8n Workflow** step to the flow. Then publish the agent's flow.
+- **Choose the workflow in Orbit AI.** For Pre-Call and Post-Call, open the agent's flow, go to the agent settings → **Pre/Post-call options**, and choose the workflow. The choice takes effect right away. For Mid-Call, add a **Mid-call n8n Workflow** step to the flow, then publish the agent's flow.
 - **Pre-Call and Mid-Call workflows must end with Respond to Orbit AI.** Post-Call workflows don't need it.
 - **Keep Pre-Call and Mid-Call workflows fast.** The agent only waits a few seconds for a reply.
 - **Send `{}` from Send Variables** when there is nothing to return, for example an unknown caller.
