@@ -138,7 +138,7 @@ export class OrbitAiTrigger implements INodeType {
 						name: 'Mid-Call: When a Tool Is Used During the Call',
 						value: 'tool.invoked',
 						description:
-							'Runs when the agent uses the named tool. End the workflow with "Respond to Orbit AI" to send back the result.',
+							'Runs when the agent\'s flow reaches a mid-call step that uses this workflow. End the workflow with "Respond to Orbit AI" to send back the result.',
 					},
 					{
 						name: 'Post-Call: When a Call Ends',
@@ -147,16 +147,6 @@ export class OrbitAiTrigger implements INodeType {
 					},
 				],
 				default: 'call.ended',
-			},
-			{
-				displayName: 'Tool Name',
-				name: 'tool',
-				type: 'string',
-				default: '',
-				required: true,
-				placeholder: 'e.g. book_appointment',
-				description: 'The name of the tool as it is set up on the agent in Orbit AI',
-				displayOptions: { show: { event: ['tool.invoked'] } },
 			},
 			{
 				displayName: 'Additional Options',
@@ -227,11 +217,6 @@ export class OrbitAiTrigger implements INodeType {
 					event,
 					workflowId: String(this.getWorkflow().id ?? ''),
 				};
-				if (event === 'tool.invoked') {
-					const tool = String(this.getNodeParameter('tool', '')).trim();
-					if (!tool) throw new NodeOperationError(this.getNode(), 'Enter the name of the tool this workflow runs for');
-					metadata.tool = tool;
-				}
 				const body: IDataObject = {
 					name: (this.getWorkflow().name || 'Untitled workflow').trim().slice(0, MAX_NAME_LENGTH),
 					event: ORBIT_EVENTS[event],
@@ -300,9 +285,7 @@ export class OrbitAiTrigger implements INodeType {
 			return { noWebhookResponse: true };
 		}
 
-		const wrongEvent = body.event !== event;
-		const wrongTool = event === 'tool.invoked' && body.tool !== String(this.getNodeParameter('tool', '')).trim();
-		if (wrongEvent || wrongTool) {
+		if (body.event !== event) {
 			res.status(400).json({ rejected: 'not_for_this_workflow' });
 			return { noWebhookResponse: true };
 		}

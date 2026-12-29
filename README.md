@@ -27,7 +27,7 @@ In short: in n8n go to **Settings → Community Nodes → Install**, and enter `
 | Event | Fires when | Includes |
 |---|---|---|
 | Pre-Call: When a Call Arrives | A call comes in, before the agent answers | Caller's number, dialled number, agent's time zone |
-| Mid-Call: When a Tool Is Used During the Call | The agent uses the tool set in **Tool Name** | Tool name and its arguments |
+| Mid-Call: When a Tool Is Used During the Call | The agent's flow reaches a mid-call step that uses this workflow | Tool name and its arguments |
 | Post-Call: When a Call Ends | A call ends | Call details, summary and disposition |
 
 The trigger has no agent setting: which agents use the workflow is chosen in Orbit AI (see Tips and gotchas). Post-Call can be filtered by **Only These Dispositions**, under **Additional Options**, for example `booked, follow_up`. Leave it empty to run after every call.
